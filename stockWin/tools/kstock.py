@@ -190,10 +190,13 @@ def _cached_token(name: str, issue):
     except (OSError, ValueError, KeyError):
         pass
     token, ttl = issue()
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as f:
-        json.dump({"token": token, "expires_at": time.time() + ttl}, f)
+    try:  # 읽기 전용 환경(서버리스 등)에서도 조회는 계속
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            json.dump({"token": token, "expires_at": time.time() + ttl}, f)
+    except OSError:
+        pass
     return token
 
 
@@ -316,9 +319,12 @@ def resolve_code(query: str) -> tuple[str, str, str]:
     i = (exact or items)[0]
     hit = (i["code"], i.get("name", ""), i.get("typeCode", ""))
     cache[q] = hit
-    os.makedirs(CACHE_DIR, exist_ok=True)
-    with open(cache_path, "w", encoding="utf-8") as f:
-        json.dump(cache, f, ensure_ascii=False)
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        with open(cache_path, "w", encoding="utf-8") as f:
+            json.dump(cache, f, ensure_ascii=False)
+    except OSError:
+        pass
     return hit
 
 

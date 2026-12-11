@@ -46,6 +46,8 @@ button.primary { background: var(--accent); border-color: var(--accent); color: 
 .card .k { font-size: 12px; color: var(--text-secondary); }
 .card .v { font-size: 22px; font-weight: 700; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .card .s { font-size: 12px; color: var(--text-secondary); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.live { display: inline-block; font-size: 11px; font-weight: 700; color: #fff; background: var(--up);
+  border-radius: 4px; padding: 1px 6px; margin-left: 6px; vertical-align: 2px; }
 .chg-up { color: var(--text-primary); } .chg-up::before { content: "▲ "; color: var(--up); }
 .chg-down { color: var(--text-primary); } .chg-down::before { content: "▼ "; color: var(--down); }
 .msg { border-radius: 8px; padding: 10px 12px; margin-bottom: 12px; }
@@ -100,6 +102,7 @@ footer { color: var(--text-secondary); font-size: 12px; text-align: center; marg
       <label data-mode="range">종료일 <input id="to" type="date"></label>
       <label data-mode="date">일자 <input id="date" type="date"></label>
       <label class="inline"><input id="raw" type="checkbox"> 원주가(수정주가 미적용)</label>
+      <label class="inline" title="평일 09:00~15:30(KST)에만 동작"><input id="auto" type="checkbox" checked> 장중 자동 갱신(30초)</label>
       <button class="primary" type="submit">조회</button>
       <button id="cmpBtn" type="button" title="모든 소스 결과를 비교해 불일치를 찾습니다">소스 교차검증</button>
     </form>
@@ -127,7 +130,15 @@ footer { color: var(--text-secondary); font-size: 12px; text-align: center; marg
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n).toLocaleString("ko-KR");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-let lastData = null;
+let lastData = null, busy = false;
+
+// 한국시간(KST) 기준 장 운영 여부: 평일 09:00~15:30 (공휴일은 데이터 날짜로 보정)
+function kstNow() {
+  const d = new Date(Date.now() + 9 * 3600e3);
+  return { date: d.toISOString().slice(0, 10), time: d.toISOString().slice(11, 19),
+           hm: d.getUTCHours() * 100 + d.getUTCMinutes(), dow: d.getUTCDay() };
+}
+function marketOpen() { const k = kstNow(); return k.dow >= 1 && k.dow <= 5 && k.hm >= 900 && k.hm < 1530; }
 
 function syncMode() {
   const m = $("mode").value;
@@ -165,13 +176,15 @@ function params() {
 
 function setStatus(html, cls) { $("status").innerHTML = html ? `<div class="msg ${cls || ""}">${html}</div>` : ""; }
 
-async function run(compare) {
+async function run(compare, silent) {
   if (!$("stock").value.trim()) { $("stock").focus(); return; }
+  if (busy) return;
   if ($("mode").value === "date" && !$("date").value) { $("date").focus(); return; }
   const p = params();
   history.replaceState(null, "", "?" + p.toString() + (compare ? "&compare=1" : ""));
-  setStatus('<span class="spinner">조회 중…</span>');
+  if (!silent) setStatus('<span class="spinner">조회 중…</span>');
   const t0 = performance.now();
+  busy = true;
   try {
     const res = await fetch((compare ? "/api/compare?" : "/api/ohlc?") + p.toString());
     const d = await res.json();
@@ -180,8 +193,16 @@ async function run(compare) {
     if (compare) renderCompare(d, total); else render(d, total);
   } catch (e) {
     setStatus("조회 실패: " + esc(e.message), "err");
+  } finally {
+    busy = false;
   }
 }
+
+// 장중 자동 갱신: 결과 화면이 보이고, 탭이 활성이고, 장이 열려 있을 때만
+setInterval(() => {
+  if ($("auto").checked && marketOpen() && !document.hidden && lastData &&
+      !$("result").classList.contains("hidden") && lastData.bars.at(-1).date === kstNow().date) run(false, true);
+}, 30000);
 $("f").addEventListener("submit", (e) => { e.preventDefault(); run(false); });
 $("cmpBtn").addEventListener("click", () => run(true));
 
@@ -201,10 +222,11 @@ function render(d, total) {
   const hi = bars.reduce((a, b) => (b.high > a.high ? b : a)), lo = bars.reduce((a, b) => (b.low < a.low ? b : a));
   const chg = prev ? last.close - prev.close : 0, pct = prev ? (chg / prev.close) * 100 : 0;
   const cls = chg > 0 ? "chg-up" : chg < 0 ? "chg-down" : "";
+  const live = marketOpen() && last.date === kstNow().date;
   $("cards").innerHTML = `
     <div class="card"><div class="k">종목</div><div class="v">${esc(d.name || d.code)}</div>
       <div class="s">${esc(d.code)} · ${esc(d.market || "-")} · ${d.adjusted ? "수정주가" : "원주가"}</div></div>
-    <div class="card"><div class="k">종가 (${esc(last.date)})</div><div class="v">${fmt(last.close)}</div>
+    <div class="card"><div class="k">${live ? `현재가<span class="live">장중</span> ${kstNow().time} 기준` : `종가 (${esc(last.date)})`}</div><div class="v">${fmt(last.close)}</div>
       <div class="s ${cls}">${prev ? `${chg > 0 ? "+" : ""}${fmt(chg)} (${pct.toFixed(2)}%)` : "전일 데이터 없음"}</div></div>
     <div class="card"><div class="k">기간 최고가</div><div class="v">${fmt(hi.high)}</div><div class="s">${esc(hi.date)}</div></div>
     <div class="card"><div class="k">기간 최저가</div><div class="v">${fmt(lo.low)}</div><div class="s">${esc(lo.date)}</div></div>
@@ -316,7 +338,7 @@ let resizeT; window.addEventListener("resize", () => {
 
 // URL 파라미터로 상태 복원 (공유 링크)
 (function init() {
-  const q = new URLSearchParams(location.search), today = new Date().toISOString().slice(0, 10);
+  const q = new URLSearchParams(location.search), today = kstNow().date;
   $("to").value = today; $("date").value = today;
   if (q.get("stock")) $("stock").value = q.get("stock");
   if (q.get("date")) { $("mode").value = "date"; $("date").value = q.get("date"); }

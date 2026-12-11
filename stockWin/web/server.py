@@ -28,7 +28,7 @@ sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import kstock  # noqa: E402
 
 STATIC = os.path.join(HERE, "static")
-TTL_TODAY = int(os.environ.get("STOCKWIN_TTL_TODAY", "30"))     # 장중 데이터 포함 시
+TTL_TODAY = int(os.environ.get("STOCKWIN_TTL_TODAY", "10"))     # 오늘(장중) 포함 시: 거의 실시간
 TTL_PAST = int(os.environ.get("STOCKWIN_TTL_PAST", "3600"))     # 과거 확정 데이터
 
 

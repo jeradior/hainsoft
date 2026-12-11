@@ -1,0 +1,6 @@
+tests
+docs
+Dockerfile
+run_web.sh
+run_web.bat
+**/__pycache__
