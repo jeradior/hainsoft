@@ -275,6 +275,15 @@ def available_sources(requested=None, raw=False):
 
 
 # --------------------------------------------------------- 종목명 → 코드 해석
+def search_stocks(q: str, limit: int = 10) -> list[dict]:
+    """네이버 자동완성. KOSPI/KOSDAQ 종목만 [{code,name,market}]."""
+    url = "https://ac.stock.naver.com/ac?" + urllib.parse.urlencode({"q": q.strip(), "target": "stock"})
+    items = json.loads(_decode(_http(url, timeout=min(TIMEOUT, 3)))).get("items", [])
+    out = [{"code": i.get("code"), "name": i.get("name"), "market": (i.get("typeCode") or "").upper()}
+           for i in items if (i.get("typeCode") or "").upper() in ("KOSPI", "KOSDAQ")]
+    return out[:limit]
+
+
 def resolve_code(query: str) -> tuple[str, str, str]:
     """(code, name, market). 6자리 코드면 그대로, 아니면 네이버 자동완성."""
     q = query.strip()
@@ -370,6 +379,83 @@ def compare(code, start, end, sources, adjusted=True):
     return results, lat, errors, diffs
 
 
+# ------------------------------------------------------------- 재사용 API
+class QueryError(Exception):
+    def __init__(self, msg, status=400):
+        super().__init__(msg)
+        self.status = status
+
+
+def plan_range(date=None, days=None, start=None, end=None, today=None):
+    """(start, end, single) 계산. 날짜 인자는 'YYYY-MM-DD' 또는 'YYYYMMDD'."""
+    today = today or dt.date.today()
+    try:
+        end_d = _d(end) if end else today
+        if date:
+            single = _d(date)
+            return single - dt.timedelta(days=14), single, single
+        if days:
+            return end_d - dt.timedelta(days=int(int(days) * 7 / 5) + 14), end_d, None
+        start_d = _d(start) if start else end_d - dt.timedelta(days=30)
+    except ValueError as e:
+        raise QueryError(f"날짜 형식 오류: {e}") from e
+    if start_d > end_d:
+        raise QueryError("시작일이 종료일보다 늦습니다")
+    return start_d, end_d, None
+
+
+def query(stock, date=None, days=None, start=None, end=None, sources=None,
+          raw=False, do_compare=False):
+    """CLI·웹 공용 조회. dict 반환, 실패 시 QueryError."""
+    if days is not None:
+        days = int(days)
+        if not 1 <= days <= 2000:
+            raise QueryError("days는 1~2000")
+    s, e, single = plan_range(date, days, start, end)
+    req = [x for x in sources.split(",") if x] if isinstance(sources, str) else sources
+    unknown = [x for x in (req or []) if x not in SOURCES]
+    srcs = available_sources(req, raw=raw)
+    if unknown or not srcs:
+        raise QueryError(f"사용 가능한 소스 없음/알 수 없는 소스: {unknown}"
+                         + (" (원주가는 daum/kis/kiwoom만 지원)" if raw else ""))
+    try:
+        code, name, market = resolve_code(stock)
+    except Exception as ex:  # noqa: BLE001
+        raise QueryError(f"종목코드 해석 실패: {ex}", 404) from ex
+    adjusted = not raw
+    base = {"code": code, "name": name, "market": market, "adjusted": adjusted}
+
+    if do_compare:
+        if single:
+            s = e = single
+        results, lat, errors, diffs = compare(code, s, e, srcs, adjusted)
+        if days:
+            keep = set(sorted({d for r in results.values() for d in r})[-days:])
+            results = {n: {d: b for d, b in r.items() if d in keep} for n, r in results.items()}
+            diffs = [x for x in diffs if x["date"] in keep]
+        if not results:
+            raise QueryError("모든 소스 실패: " + "; ".join(f"{k}={v}" for k, v in errors.items()), 502)
+        return {**base, "latency_ms": lat, "rows": {n: len(r) for n, r in results.items()},
+                "errors": errors, "mismatches": diffs}
+
+    src, bars, ms, errors = race(code, s, e, srcs, adjusted)
+    if not bars:
+        raise QueryError("모든 소스 실패: " + "; ".join(f"{k}={v}" for k, v in errors.items()), 502)
+    note, prev_close = "", None
+    if single:
+        exact = [b for b in bars if b.date == single.isoformat()]
+        if not exact:
+            note = f"{single} 휴장/데이터없음 → 직전 거래일 {bars[-1].date}"
+        idx = bars.index((exact or bars[-1:])[0])
+        prev_close = bars[idx - 1].close if idx > 0 else None
+        bars = bars[idx:idx + 1]
+    elif days:
+        prev_close = bars[-days - 1].close if len(bars) > days else None
+        bars = bars[-days:]
+    return {**base, "source": src, "latency_ms": round(ms), "note": note, "prev_close": prev_close,
+            "errors": errors, "bars": [asdict(b) for b in bars]}
+
+
 # ---------------------------------------------------------------------- CLI
 def _render(bars, fmt, meta):
     if fmt == "json":
@@ -405,62 +491,21 @@ def main(argv=None):
     p.add_argument("--format", choices=["table", "json", "csv"], default="table")
     a = p.parse_args(argv)
 
-    today = dt.date.today()
-    end = _d(a.end) if a.end else today
-    single = None
-    if a.date:
-        single = _d(a.date)
-        start, end = single - dt.timedelta(days=14), single
-    elif a.days:
-        start = end - dt.timedelta(days=int(a.days * 7 / 5) + 14)
-    else:
-        start = _d(a.start) if a.start else end - dt.timedelta(days=30)
-
     try:
-        code, name, market = resolve_code(a.stock)
-    except Exception as e:  # noqa: BLE001
-        print(f"[오류] 종목코드 해석 실패: {e}", file=sys.stderr)
-        return 2
-    req = a.sources.split(",") if a.sources else None
-    unknown = [s for s in (req or []) if s not in SOURCES]
-    srcs = available_sources(req, raw=a.raw)
-    if unknown or not srcs:
-        print(f"[오류] 사용 가능한 소스 없음/알 수 없는 소스: {unknown}"
-              + (" (원주가는 daum/kis/kiwoom만 지원)" if a.raw else ""), file=sys.stderr)
-        return 2
-    adjusted = not a.raw
-
+        r = query(a.stock, date=a.date, days=a.days, start=a.start, end=a.end,
+                  sources=a.sources, raw=a.raw, do_compare=a.compare)
+    except QueryError as e:
+        print(f"[오류] {e}", file=sys.stderr)
+        return 2 if e.status < 500 else 1
     if a.compare:
-        if single:
-            start = end = single
-        results, lat, errors, diffs = compare(code, start, end, srcs, adjusted)
-        if a.days:
-            keep = set(sorted({d for r in results.values() for d in r})[-a.days:])
-            results = {n: {d: b for d, b in r.items() if d in keep} for n, r in results.items()}
-            diffs = [x for x in diffs if x["date"] in keep]
-        print(json.dumps({"code": code, "name": name, "market": market, "latency_ms": lat,
-                          "rows": {n: len(r) for n, r in results.items()},
-                          "errors": errors, "mismatches": diffs}, ensure_ascii=False, indent=2))
-        return 0 if results else 1
-
-    src, bars, ms, errors = race(code, start, end, srcs, adjusted)
-    for n, e in errors.items():
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0
+    for n, e in r["errors"].items():
         print(f"[경고] {n}: {e}", file=sys.stderr)
-    if not bars:
-        print("[오류] 모든 소스 실패", file=sys.stderr)
-        return 1
-    note = ""
-    if single:
-        exact = [b for b in bars if b.date == single.isoformat()]
-        if not exact:
-            note = f"{single} 휴장/데이터없음 → 직전 거래일 {bars[-1].date}"
-        bars = exact or bars[-1:]
-    elif a.days:
-        bars = bars[-a.days:]
-    meta = {"code": code, "name": name, "market": market, "source": src,
-            "latency_ms": round(ms), "adjusted": adjusted, "note": note}
-    print(f"[{src} {ms:.0f}ms] {code} {name} {market} {'수정주가' if adjusted else '원주가'} {note}".rstrip(),
-          file=sys.stderr)
+    print(f"[{r['source']} {r['latency_ms']}ms] {r['code']} {r['name']} {r['market']} "
+          f"{'수정주가' if r['adjusted'] else '원주가'} {r['note']}".rstrip(), file=sys.stderr)
+    bars = [Bar(**b) for b in r["bars"]]
+    meta = {k: v for k, v in r.items() if k not in ("bars", "errors")}
     print(_render(bars, a.format, meta))
     sys.stdout.flush()
     return 0

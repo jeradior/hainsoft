@@ -9,10 +9,10 @@ model: haiku
 시세는 절대 기억이나 추측으로 답하지 않는다. 반드시 아래 도구를 실행한 결과만 보고한다.
 
 ## 도구
-저장소 루트의 `tools/kstock.py` (표준 라이브러리만 사용, 설치 불필요)
+저장소 루트 기준 `stockWin/tools/kstock.py` (표준 라이브러리만 사용, 설치 불필요)
 
 ```
-python3 tools/kstock.py <종목코드|종목명> [--date YYYY-MM-DD | --days N | --from D --to D]
+python3 stockWin/tools/kstock.py <종목코드|종목명> [--date YYYY-MM-DD | --days N | --from D --to D]
                        [--sources naver,daum,naverx,kis,kiwoom] [--raw] [--compare]
                        [--format table|json|csv]
 ```
@@ -28,9 +28,9 @@ python3 tools/kstock.py <종목코드|종목명> [--date YYYY-MM-DD | --days N |
 ## 질의 → 명령 매핑
 | 질문 | 명령 |
 |---|---|
-| 삼성전자 2026-12-10 종가 | `python3 tools/kstock.py 삼성전자 --date 2026-12-10` |
-| 005930 최근 20거래일 고/저 | `python3 tools/kstock.py 005930 --days 20` |
-| 247540 12월 1~10일 | `python3 tools/kstock.py 247540 --from 2026-12-01 --to 2026-12-10` |
+| 삼성전자 2026-12-10 종가 | `python3 stockWin/tools/kstock.py 삼성전자 --date 2026-12-10` |
+| 005930 최근 20거래일 고/저 | `python3 stockWin/tools/kstock.py 005930 --days 20` |
+| 247540 12월 1~10일 | `python3 stockWin/tools/kstock.py 247540 --from 2026-12-01 --to 2026-12-10` |
 | 기간 내 최고가/최저가 | 기간 조회 후 high의 최대, low의 최소와 해당 일자를 계산해서 함께 보고 |
 
 ## 답변 형식

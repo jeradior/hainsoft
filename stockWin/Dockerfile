@@ -1,0 +1,7 @@
+FROM python:3.12-slim
+WORKDIR /app
+COPY tools ./tools
+COPY web ./web
+ENV STOCKWIN_HOST=0.0.0.0 STOCKWIN_PORT=8000 PYTHONUNBUFFERED=1 PYTHONUTF8=1
+EXPOSE 8000
+CMD ["python", "web/server.py"]
