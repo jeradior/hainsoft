@@ -264,20 +264,23 @@ SOURCES = {
     "kis": fetch_kis,
     "kiwoom": fetch_kiwoom,
 }
+RAW_CAPABLE = {"daum", "kis", "kiwoom"}  # 네이버는 수정주가만 제공
 KEYED = {"kis": ("KIS_APP_KEY", "KIS_APP_SECRET"), "kiwoom": ("KIWOOM_APP_KEY", "KIWOOM_SECRET_KEY")}
 
 
-def available_sources(requested=None):
+def available_sources(requested=None, raw=False):
     names = requested or list(SOURCES)
-    return [n for n in names if n not in KEYED or all(os.environ.get(k) for k in KEYED[n])]
+    names = [n for n in names if n not in KEYED or all(os.environ.get(k) for k in KEYED[n])]
+    return [n for n in names if n in RAW_CAPABLE] if raw else names
 
 
 # --------------------------------------------------------- 종목명 → 코드 해석
 def resolve_code(query: str) -> tuple[str, str, str]:
     """(code, name, market). 6자리 코드면 그대로, 아니면 네이버 자동완성."""
     q = query.strip()
-    if re.fullmatch(r"[0-9A-Z]{6}", q.upper()) and re.search(r"\d", q):
-        return q.upper(), "", ""
+    is_code = bool(re.fullmatch(r"[0-9A-Z]{6}", q.upper()) and re.search(r"\d", q))
+    if is_code:
+        q = q.upper()
     cache_path = os.path.join(CACHE_DIR, "codes.json")
     try:
         with open(cache_path, encoding="utf-8") as f:
@@ -287,7 +290,16 @@ def resolve_code(query: str) -> tuple[str, str, str]:
     if q in cache:
         return tuple(cache[q])
     url = "https://ac.stock.naver.com/ac?" + urllib.parse.urlencode({"q": q, "target": "stock"})
-    items = json.loads(_decode(_http(url))).get("items", [])
+    try:
+        items = json.loads(_decode(_http(url, timeout=min(TIMEOUT, 3)))).get("items", [])
+    except Exception:  # noqa: BLE001 - 코드 입력이면 종목명 없이 진행
+        if is_code:
+            return q, "", ""
+        raise
+    if is_code:
+        items = [i for i in items if i.get("code") == q]
+        if not items:
+            return q, "", ""
     items = [i for i in items if (i.get("typeCode") or "").upper() in ("KOSPI", "KOSDAQ")] or items
     if not items:
         raise SourceError(f"종목을 찾지 못함: {q}")
@@ -409,15 +421,23 @@ def main(argv=None):
     except Exception as e:  # noqa: BLE001
         print(f"[오류] 종목코드 해석 실패: {e}", file=sys.stderr)
         return 2
-    srcs = available_sources(a.sources.split(",") if a.sources else None)
-    unknown = [s for s in srcs if s not in SOURCES]
+    req = a.sources.split(",") if a.sources else None
+    unknown = [s for s in (req or []) if s not in SOURCES]
+    srcs = available_sources(req, raw=a.raw)
     if unknown or not srcs:
-        print(f"[오류] 사용 가능한 소스 없음/알 수 없는 소스: {unknown}", file=sys.stderr)
+        print(f"[오류] 사용 가능한 소스 없음/알 수 없는 소스: {unknown}"
+              + (" (원주가는 daum/kis/kiwoom만 지원)" if a.raw else ""), file=sys.stderr)
         return 2
     adjusted = not a.raw
 
     if a.compare:
+        if single:
+            start = end = single
         results, lat, errors, diffs = compare(code, start, end, srcs, adjusted)
+        if a.days:
+            keep = set(sorted({d for r in results.values() for d in r})[-a.days:])
+            results = {n: {d: b for d, b in r.items() if d in keep} for n, r in results.items()}
+            diffs = [x for x in diffs if x["date"] in keep]
         print(json.dumps({"code": code, "name": name, "market": market, "latency_ms": lat,
                           "rows": {n: len(r) for n, r in results.items()},
                           "errors": errors, "mismatches": diffs}, ensure_ascii=False, indent=2))

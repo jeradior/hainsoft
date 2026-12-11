@@ -113,6 +113,9 @@ class Misc(unittest.TestCase):
         self.assertEqual(k._num(""), 0)
 
     def test_code_passthrough(self):
+        orig = k._http
+        self.addCleanup(setattr, k, "_http", orig)
+        k._http = lambda *a, **kw: (_ for _ in ()).throw(OSError("offline"))
         self.assertEqual(k.resolve_code("005930")[0], "005930")
         self.assertEqual(k.resolve_code("0088M0")[0], "0088M0")
 
@@ -120,6 +123,7 @@ class Misc(unittest.TestCase):
         for v in ("KIS_APP_KEY", "KIS_APP_SECRET", "KIWOOM_APP_KEY", "KIWOOM_SECRET_KEY"):
             os.environ.pop(v, None)
         self.assertEqual(k.available_sources(), ["naver", "daum", "naverx"])
+        self.assertEqual(k.available_sources(raw=True), ["daum"])
 
 
 if __name__ == "__main__":

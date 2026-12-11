@@ -24,7 +24,8 @@ python3 tools/kstock.py 247540 --from 2026-12-01 --to 2026-12-10 --compare
 ```
 
 - `--compare`: 모든 소스를 끝까지 받아 날짜·항목별 불일치를 출력(데이터 검증용)
-- `--raw`: 수정주가 미적용(daum/kis/kiwoom)
+- `--raw`: 수정주가 미적용 원주가. 이 경우 daum/kis/kiwoom만 조회(네이버 자동 제외)
+- 거래량은 소스마다 집계 기준(시간외 포함 여부 등)이 달라 약간씩 다를 수 있음. `--compare`는 시가/고가/저가/종가만 비교
 - 토큰·종목코드 캐시: `~/.cache/kstock/` (`KSTOCK_CACHE`로 변경), 타임아웃 `KSTOCK_TIMEOUT`(기본 5초)
 
 테스트: `python3 -m unittest discover tests -v`
