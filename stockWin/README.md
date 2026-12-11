@@ -7,6 +7,10 @@ Python 3.9+ 표준 라이브러리만 사용하므로 설치할 패키지가 없
 
 ## 1. 웹서비스
 
+**운영 주소: https://stockwin-flame.vercel.app/** (Vercel Hobby, 서울 리전, `claude/peaceful-turing-7lju72` 브랜치 푸시 시 자동 재배포)
+
+로컬 실행:
+
 ```bash
 python3 stockWin/web/server.py        # http://127.0.0.1:8000
 ```
